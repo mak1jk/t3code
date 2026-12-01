@@ -230,7 +230,15 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        // The host's managed policy may lock feedback off; a path that never exists keeps it out.
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_PORT: "3773",
+              T3CODE_DEV_MANAGED_POLICY_PATH: "/nonexistent/t3-test/policy.json",
+            },
+          }),
+        ),
       ),
     ),
   ),

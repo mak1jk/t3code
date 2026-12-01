@@ -349,27 +349,14 @@ describe("ProjectSetupScriptRunner", () => {
   );
 });
 
-const runObservedSetup = Effect.fnUntraced(function* (command: string) {
-  const { writes, outputLines, emit, completion } = yield* setup({ command });
-  yield* emit({ ...event, type: "output", data: "\x1b[?2004h" });
-  const submitted = yield* Queue.take(writes);
-  const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
-  const cwd = yield* HostProcess.WorkingDirectory;
-  const env = yield* HostProcess.Environment;
-
-  // Enter becomes a newline at the terminal boundary; transport assertions below
-  // cover line-editor submissions and canonical TTY limits that bash -c bypasses.
-  const child = yield* Effect.gen(function* () {
+const runBash = (script: string, cwd: string, PATH: string | undefined) =>
+  Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
-      ChildProcess.make(
-        "/bin/bash",
-        ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
-        {
-          cwd,
-          env: { PATH: env.PATH },
-        },
-      ),
+      ChildProcess.make("/bin/bash", ["--noprofile", "--norc", "-c", script], {
+        cwd,
+        env: { PATH },
+      }),
     );
     return yield* Effect.all(
       {
@@ -380,6 +367,18 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
       { concurrency: "unbounded" },
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const runObservedSetup = Effect.fnUntraced(function* (command: string) {
+  const { writes, outputLines, emit, completion } = yield* setup({ command });
+  yield* emit({ ...event, type: "output", data: "\x1b[?2004h" });
+  const submitted = yield* Queue.take(writes);
+  const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
+  const cwd = yield* HostProcess.WorkingDirectory;
+  const env = yield* HostProcess.Environment;
+
+  // Enter becomes a newline at the terminal boundary; transport assertions below
+  // cover line-editor submissions and canonical TTY limits that bash -c bypasses.
+  const child = yield* runBash(shellInput.replaceAll("\r", "\n"), cwd, env.PATH);
   yield* emit({ ...event, type: "output", data: submitted + "\n" });
   yield* emit({ ...event, type: "output", data: child.stdout + child.stderr });
   yield* emit({ ...event, type: "closed" });
@@ -448,13 +447,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live.each([
-    { name: "an explicit exit", command: "exit 7", exitCode: 7 },
-    { name: "a syntax error", command: "if then", exitCode: 2 },
-  ])("reports a nonzero completion for $name", ({ command, exitCode }) =>
+  it.live("reports a nonzero completion for an explicit exit", () =>
     Effect.gen(function* () {
-      const result = yield* runObservedSetup(command);
-      assert.equal(result.exitCode, exitCode);
+      const result = yield* runObservedSetup("exit 7");
+      assert.equal(result.exitCode, 7);
+    }),
+  );
+
+  it.live("reports a nonzero completion for a syntax error", () =>
+    Effect.gen(function* () {
+      // An eval syntax error is 2 in bash 4+ but 1 in the bash 3.2 macOS ships; expect the host's.
+      const { PATH } = yield* HostProcess.Environment;
+      const shell = yield* runBash(`eval 'if then'`, yield* HostProcess.WorkingDirectory, PATH);
+      assert.notEqual(shell.exitCode, 0);
+      const result = yield* runObservedSetup("if then");
+      assert.equal(result.exitCode, shell.exitCode);
     }),
   );
 });

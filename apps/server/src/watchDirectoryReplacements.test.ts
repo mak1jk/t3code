@@ -56,16 +56,15 @@ it.live.each(["linked", "plain"] as const)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const base = yield* fs.makeTempDirectoryScoped();
-      const entry = path.join(base, "linked");
-      const first = path.join(base, "first", "themes");
-      const second = path.join(base, "second", "themes");
-      yield* fs.makeDirectory(first, { recursive: true });
-      yield* fs.makeDirectory(second, { recursive: true });
-      if (kind === "linked" && !symlinksSupported) return;
-      yield* kind === "linked" ? fs.symlink(first, entry) : fs.makeDirectory(entry);
-      const firstIdentity = yield* fs.stat(first);
-      const secondIdentity = yield* fs.stat(second);
+      // Silent watches: a real macOS watch also reports the fixture created just before it.
+      silent.root = path.resolve("/silent-watch", "backoff");
+      silent.links.clear();
+      silent.missing.clear();
+      const entry = path.join(silent.root, "linked");
+      const target = path.join(silent.root, "first", "themes");
+      if (kind === "linked") silent.links.set(entry, target);
+      const firstIdentity = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
+      const secondIdentity = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
       let identity = firstIdentity;
       const events = yield* Queue.unbounded<"probe" | "refresh">();
 
@@ -76,6 +75,8 @@ it.live.each(["linked", "plain"] as const)(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
             ...fs,
+            readLink: (file) =>
+              file === entry && kind === "linked" ? Effect.succeed(target) : fs.readLink(file),
             stat: (file) =>
               file === entry
                 ? Queue.offer(events, "probe").pipe(Effect.map(() => identity))

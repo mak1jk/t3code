@@ -38,6 +38,9 @@ export const watchDirectoryReplacements = <R>(
 const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
+  // The watched directory itself moving reports its own name. macOS watches by path, so this is
+  // the only event an ancestor's move gives there.
+  const self = NodePath.basename(directory);
   const watchError = (cause: unknown) =>
     PlatformError.systemError({
       _tag: "Unknown",
@@ -53,7 +56,9 @@ const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
         Effect.try({
           try: () => {
             const watcher = NodeFS.watch(directory, (_, filename) => {
-              if (filename === name || filename === null) Queue.offerUnsafe(events, undefined);
+              if (filename === name || filename === self || filename === null) {
+                Queue.offerUnsafe(events, undefined);
+              }
             });
             watcher.on("error", (error) =>
               Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
